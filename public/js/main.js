@@ -215,7 +215,7 @@ function merge(d, world) {
     if (a[9] && !p.country) p.country = a[9];
     if (a[10]) p.reg = a[10];
     if (a[11]) p.type = a[11];
-    if (a[1]) p.cs = a[1];
+    if (a[1] && a[1][0] !== "@") p.cs = a[1];
     if (a[8] <= p.tpos) continue;
     p.lat = a[2]; p.lon = a[3]; p.alt = a[4]; p.gs = a[5]; p.trk = a[6]; p.vr = a[7]; p.tpos = a[8];
     p.src = d.src;
@@ -448,9 +448,8 @@ function arcPoints(a, ra, b, rb, pos, step = 1.2 * RAD) {
   }
 }
 
-function drawTrack(path) {
-  if (trackLine) { scene.remove(trackLine); trackLine.geometry.dispose(); trackLine = null; }
-  if (!path || path.length < 2) { $("iTrack").textContent = "받은 항적이 없습니다"; return; }
+// [시각, 위도, 경도, 고도] 목록 → 고도색 굵은 선
+function makeLine(path) {
   const pos = [], col = [], tmp = [0, 0, 0];
   let prev = null, pr = 0, palt = 0;
   for (const [, lat, lon, alt] of path) {
@@ -467,9 +466,17 @@ function drawTrack(path) {
   const g = new LineGeometry();
   g.setPositions(pos);
   g.setColors(col);
-  trackLine = new Line2(g, trackMat);
-  trackLine.frustumCulled = false;
-  scene.add(trackLine);
+  const line = new Line2(g, trackMat);
+  line.frustumCulled = false;
+  scene.add(line);
+  return [line, pos];
+}
+
+function drawTrack(path) {
+  if (trackLine) { scene.remove(trackLine); trackLine.geometry.dispose(); trackLine = null; }
+  if (!path || path.length < 2) { $("iTrack").textContent = "받은 항적이 없습니다"; return; }
+  let pos;
+  [trackLine, pos] = makeLine(path);
   linkGeo.attributes.position.array.set(pos.slice(-3), 0);
   link.visible = true;
   const mins = Math.round((path[path.length - 1][0] - path[0][0]) / 60);
@@ -506,6 +513,78 @@ async function loadInfo(p, seq) {
   routeLine.computeLineDistances();
   scene.add(routeLine);
 }
+
+// ───────────────────────── 후쿠오카 → 한국 기록 ─────────────────────────
+// 자료 공급 PC 가 후쿠오카에서 뜬 한국행 비행기를 알아채 내릴 때까지 기록해 둔다.
+const RSET = qs.get("rt") === "test" ? "test" : "fuk";
+let recLine = null, recOpen = null, recList = [];
+const hm = (t) => new Date(t * 1000).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
+const md = (t) => new Date(t * 1000).toLocaleDateString("ko-KR", { month: "numeric", day: "numeric", weekday: "short" });
+const dur = (s) => { const m = Math.round(s / 60); return (m >= 60 ? Math.floor(m / 60) + "시간 " : "") + (m % 60) + "분"; };
+
+async function loadRoutes() {
+  const sub = $("fukSub"), ul = $("fukList");
+  try {
+    const r = await fetch(`/api/route?set=${RSET}`, { cache: "no-store" });
+    if (r.status !== 200) { sub.textContent = "아직 기록된 비행이 없습니다. 자료 공급 PC가 켜져 있는 동안 후쿠오카에서 뜨는 한국행 비행기가 자동으로 기록됩니다."; return; }
+    const d = await r.json();
+    recList = d.flights || [];
+    $("fukT").textContent = `${d.from} → 한국`;
+    sub.textContent = recList.length ? `기록된 비행 ${recList.length}편 · 누르면 항적을 그립니다` : "아직 기록된 비행이 없습니다.";
+    ul.replaceChildren();
+    let day = "";
+    for (const f of recList) {
+      if (md(f.dep) !== day) { day = md(f.dep); const h = document.createElement("li"); h.className = "day"; h.textContent = day; ul.append(h); }
+      const li = document.createElement("li"), b = document.createElement("b"), s = document.createElement("span"), c = document.createElement("i");
+      b.textContent = f.cs || f.hex.toUpperCase();
+      s.textContent = `${hm(f.dep)} 출발 → ${f.to || f.plan || "행선지 확인 중"}${f.live ? "" : " " + hm(f.end) + " 도착"}`;
+      c.textContent = f.live ? "비행 중" : dur(f.end - f.dep);
+      if (f.live) c.className = "live";
+      if (recOpen === f.id) li.className = "on";
+      li.append(b, c, s);
+      li.onclick = () => openRoute(f, true);
+      ul.append(li);
+    }
+    const cur = recList.find((f) => f.id === recOpen);
+    if (cur && cur.live) {
+      openRoute(cur, false); // 날고 있는 동안은 선을 이어 그린다
+      const p = planes.get(cur.hex);
+      if (p && !sel) select(p, false);
+    }
+  } catch (e) { sub.textContent = "기록을 불러오지 못했습니다."; }
+}
+
+async function openRoute(f, fly) {
+  recOpen = f.id;
+  let d;
+  try { const r = await fetch(`/api/route?set=${RSET}&id=${f.id}`, { cache: "no-store" }); if (r.status !== 200) return; d = await r.json(); } catch (e) { return; }
+  if (recOpen !== f.id || !d.pts || d.pts.length < 2) return;
+  if (recLine) { scene.remove(recLine); recLine.geometry.dispose(); }
+  [recLine] = makeLine(d.pts);
+  const a = d.pts[0], z = d.pts[d.pts.length - 1], secs = z[0] - a[0];
+  const mk = (t, c) => { const e = document.createElement(t); e.textContent = c; return e; };
+  const row = (k, v) => { const e = document.createElement("div"); e.append(mk("dt", k), mk("dd", v)); return e; };
+  const dl = document.createElement("dl");
+  dl.append(row("출발", `${md(a[0])} ${hm(a[0])}`), row(d.live ? "상태" : "도착", d.live ? "비행 중" : `${hm(z[0])} · ${d.to || "범위 밖"}`),
+    row("비행 시간", dur(secs)), row("날아간 거리", `${num(d.km)} km`), row("가장 높이", `${num(d.top)} m`), row("평균 속력", `${num(d.km / Math.max(secs, 1) * 3600)} km/h`),
+    row("기종", d.type || "-"), row("등록부호", d.reg || "-"));
+  $("fukSum").replaceChildren(mk("b", `${d.cs || d.hex.toUpperCase()}${d.airline ? " · " + d.airline : ""}`), dl);
+  document.querySelectorAll("#fukList li").forEach((li) => li.classList.toggle("on", li.firstChild && li.firstChild.textContent === (f.cs || f.hex.toUpperCase()) && li.textContent.includes(hm(f.dep))));
+  if (fly) {
+    const mid = V(a[1], a[2]).add(V(z[1], z[2])).normalize();
+    follow = false; $("follow").classList.remove("on");
+    flyDir(mid, clamp(1.12 + V(a[1], a[2]).angleTo(V(z[1], z[2])) * 1.6, 1.16, 2.2));
+    const p = d.live && planes.get(d.hex);
+    if (p) select(p, false);
+  }
+}
+function toggleRoutes(on) {
+  $("fuk").hidden = !on;
+  document.body.classList.toggle("rec", on);
+  if (on) loadRoutes();
+  else { recOpen = null; $("fukSum").replaceChildren(); if (recLine) { scene.remove(recLine); recLine.geometry.dispose(); recLine = null; } }
+}
+setInterval(() => { if (!$("fuk").hidden) loadRoutes(); }, 12000);
 
 // ───────────────────────── 카메라 ─────────────────────────
 const VIEWS = { world: [20, 150, 3.4], korea: [36.2, 127.8, 1.32], asia: [33, 125, 1.85], europe: [49, 9, 1.75], america: [38, -96, 2.05] };
@@ -617,6 +696,8 @@ $("follow").onclick = () => {
   if (follow && sel) { const o = sel.i * 3; flyDir(new THREE.Vector3(CUR[o], CUR[o + 1], CUR[o + 2]).normalize(), Math.min(camera.position.length(), 1.35), 1.2); }
 };
 document.querySelectorAll("#dock [data-v]").forEach((b) => (b.onclick = () => flyTo(b.dataset.v)));
+$("fukBtn").onclick = () => toggleRoutes($("fuk").hidden);
+$("fukX").onclick = () => toggleRoutes(false);
 $("howBtn").onclick = () => ($("how").hidden = false);
 $("howX").onclick = () => ($("how").hidden = true);
 $("how").onclick = (e) => { if (e.target === $("how")) $("how").hidden = true; };
@@ -730,6 +811,7 @@ function frame(now) {
   const v = qs.get("v");
   if (v && VIEWS[v]) { const [la, lo, d] = VIEWS[v]; camera.position.copy(V(la, lo, d)); }
   else flyTo("asia", 3.2);
+  if (qs.has("fuk") || qs.has("rt")) toggleRoutes(true);
   const want = qs.get("sel");
   if (want) {
     const go = () => { const p = list.find((x) => (x.cs || "").startsWith(want.toUpperCase())); if (p) select(p, qs.get("fly") !== "0"); else setTimeout(go, 2000); };

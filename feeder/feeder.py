@@ -14,6 +14,7 @@
 """
 import gzip
 import json
+import math
 import os
 import socket
 import sys
@@ -120,10 +121,10 @@ def fetch_world():
     return {"t": d.get("time") or int(time.time()), "src": "OpenSky Network", "ac": ac}, (int(left) if left else None)
 
 
-def fetch_near():
+def fetch_near(centers=None):
     seen = {}
     now = time.time()
-    for i, (lat, lon) in enumerate(NEAR):
+    for i, (lat, lon) in enumerate(centers or NEAR):
         if i:
             time.sleep(1.1)  # adsb.fi 는 1초에 한 번까지만
         raw, _ = http("https://opendata.adsb.fi/api/v3/lat/%s/lon/%s/dist/250" % (lat, lon), timeout=15)
@@ -190,16 +191,138 @@ def world_loop():
         time.sleep(1)
 
 
+# ───────── 후쿠오카 → 한국 비행 기록 ─────────
+# 후쿠오카 공항에서 떠오르는 비행기를 알아채서, 한국에 내릴 때까지 위치를 모아 둔다.
+# 사이트를 보는 사람이 없어도 PC 가 켜져 있으면 계속 기록한다.
+TEST = os.environ.get("FG_TEST") == "1"  # 시험용: 인천에서 뜨는 모든 비행기를 기록
+SET = "test" if TEST else "fuk"
+ORIGIN = ("인천", 37.4602, 126.4407) if TEST else ("후쿠오카", 33.5859, 130.4507)
+KOREA = [("인천", 37.4602, 126.4407), ("김포", 37.5583, 126.7906), ("김해(부산)", 35.1795, 128.9382),
+         ("제주", 33.5113, 126.4930), ("대구", 35.8941, 128.6589), ("청주", 36.7166, 127.4991),
+         ("무안", 34.9914, 126.3828), ("양양", 38.0613, 128.6692), ("광주", 35.1264, 126.8089),
+         ("울산", 35.5935, 129.3518)]
+REC_FILE = os.path.join(HERE, "flights-%s.json" % SET)
+rec = {"live": {}, "done": []}  # live: hex → 비행, done: 끝난 비행(요약만)
+if os.path.exists(REC_FILE):
+    try:
+        with open(REC_FILE, encoding="utf-8") as f:
+            rec = json.load(f)
+    except Exception:
+        pass
+
+
+def km(lat1, lon1, lat2, lon2):
+    a, b = math.radians(lat1), math.radians(lat2)
+    h = math.sin((b - a) / 2) ** 2 + math.cos(a) * math.cos(b) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    return 12742 * math.asin(math.sqrt(h))
+
+
+def lookup(cs):
+    """편명으로 평소 노선 찾기 (adsbdb). 없으면 빈 값."""
+    try:
+        raw, _ = http("https://api.adsbdb.com/v0/callsign/" + urllib.parse.quote(cs), timeout=10)
+        fr = json.loads(raw)["response"]["flightroute"]
+        d = fr["destination"]
+        return {"dest": d.get("municipality") or d.get("name"), "iata": d.get("iata_code"),
+                "kr": d.get("country_iso_name") == "KR", "airline": (fr.get("airline") or {}).get("name")}
+    except Exception:
+        return {}
+
+
+def summary(f):
+    return {k: f.get(k) for k in ("id", "hex", "cs", "reg", "type", "airline", "dep", "end", "to", "plan", "live", "n", "top", "km")}
+
+
+def record(ac, now):
+    changed = False
+    for a in ac:
+        hexid, cs, lat, lon, alt, gs, trk, vr, tpos = a[:9]
+        f = rec["live"].get(hexid)
+        if not f:
+            # 공항 가까이에서 낮게, 올라가는 중이면 방금 뜬 것이다.
+            if not (alt < 2000 and vr > 1.5 and gs > 50 and km(lat, lon, ORIGIN[1], ORIGIN[2]) < 14):
+                continue
+            f = {"id": "%s-%d" % (hexid, tpos), "hex": hexid, "cs": cs, "reg": a[10], "type": a[11], "dep": int(tpos),
+                 "live": True, "pts": [], "n": 0, "top": 0, "km": 0, "kr": None}
+            if cs:
+                r = lookup(cs)
+                f["plan"], f["airline"], f["kr"] = r.get("dest"), r.get("airline"), r.get("kr")
+            if TEST:
+                f["kr"] = True
+            rec["live"][hexid] = f
+            log("%s 이륙: %s → %s" % (ORIGIN[0], cs or hexid, f.get("plan") or "?"))
+        p = f["pts"]
+        if p and tpos - p[-1][0] < 8:
+            continue
+        if p:
+            f["km"] = round(f["km"] + km(p[-1][1], p[-1][2], lat, lon), 1)
+        p.append([int(tpos), lat, lon, alt, gs])
+        f["n"], f["top"], f["end"] = len(p), max(f["top"], alt), int(tpos)
+        if cs and not f["cs"]:
+            f["cs"] = cs
+        f["dirty"] = changed = True
+    # 끝난 비행 가리기
+    for hexid, f in list(rec["live"].items()):
+        if not f["pts"]:
+            del rec["live"][hexid]
+            continue
+        t, lat, lon, alt = f["pts"][-1][:4]
+        quiet = now - t
+        near = min(KOREA, key=lambda k: km(lat, lon, k[1], k[2]))
+        d = km(lat, lon, near[1], near[2])
+        up = t - f["dep"] > 600  # 뜬 지 10분은 지나야 착륙으로 본다
+        landed = up and ((d < 8 and alt < 500) or (quiet > 150 and d < 30 and alt < 1800))
+        if landed:
+            f["to"], f["kr"] = near[0], True
+        elif quiet < 600 and now - f["dep"] < 4 * 3600:
+            continue
+        f["live"] = False
+        del rec["live"][hexid]
+        changed = True
+        if f.get("kr"):
+            f["dirty"] = True
+            push_flight(f)
+            rec["done"].insert(0, summary(f))
+            log("%s 도착: %s (%d분, %dkm)" % (f.get("to") or "범위 밖", f["cs"] or hexid, (f["end"] - f["dep"]) / 60, f["km"]))
+    if not changed:
+        return
+    rec["done"] = [x for x in rec["done"] if now - x["dep"] < 14 * 86400][:300]
+    for f in rec["live"].values():
+        if f.get("kr") is not False:
+            push_flight(f)
+    # 한국행이 아닌 것으로 확인된 비행은 목록에 넣지 않는다.
+    index = [summary(f) for f in rec["live"].values() if f.get("kr") is not False] + rec["done"]
+    try:
+        site("/api/feed/%s/index" % SET, {"t": int(now), "from": ORIGIN[0], "flights": index})
+    except Exception as e:
+        log("기록 목록 올리기 실패:", e)
+    with open(REC_FILE, "w", encoding="utf-8") as fp:
+        json.dump(rec, fp, ensure_ascii=False)
+
+
+def push_flight(f):
+    if not f.pop("dirty", False):
+        return
+    try:
+        site("/api/feed/%s/%s" % (SET, f["id"]), {**summary(f), "pts": f["pts"]})
+    except Exception as e:
+        f["dirty"] = True
+        log("기록 올리기 실패:", e)
+
+
 def near_loop():
-    """한반도 주변 자료. 10초마다."""
+    """한반도 주변 자료. 보는 사람이 있으면 10초마다, 없으면 기록용으로 15초마다 두 곳만."""
     while True:
         t = time.time()
-        if state["active"]:
-            try:
-                site("/api/feed/near", fetch_near())
-            except Exception as e:
-                log("한반도 주변 자료 실패:", e)
-        time.sleep(max(1.0, 10 - (time.time() - t)))
+        active = state["active"]
+        try:
+            data = fetch_near(NEAR if active else NEAR[:2])
+            if active:
+                site("/api/feed/near", data)
+            record(data["ac"], time.time())
+        except Exception as e:
+            log("한반도 주변 자료 실패:", e)
+        time.sleep(max(1.0, (10 if active else 15) - (time.time() - t)))
 
 
 def main():

@@ -85,6 +85,13 @@ export default {
         return await give(env, "states", u.searchParams.get("since"));
       }
       if (req.method === "GET" && p === "/api/near") return await give(env, "near", u.searchParams.get("since"));
+      // 기록해 둔 비행(후쿠오카 → 한국): 목록 또는 한 편의 항적
+      if (req.method === "GET" && p === "/api/route") {
+        const set = u.searchParams.get("set") === "test" ? "test" : "fuk";
+        const id = u.searchParams.get("id");
+        if (id && !/^[0-9a-f]{6}-\d{9,11}$/.test(id)) return json({ error: "id" }, 400);
+        return await give(env, `${set}/${id || "index"}`, u.searchParams.get("since"));
+      }
       if (req.method === "GET" && p === "/api/track") {
         const hex = (u.searchParams.get("hex") || "").toLowerCase();
         if (!/^[0-9a-f]{6}$/.test(hex)) return json({ error: "hex" }, 400);
@@ -100,7 +107,7 @@ export default {
         }
         if (req.method === "PUT") {
           const name = p.slice("/api/feed/".length);
-          if (!/^(states|near|track\/[0-9a-f]{6})$/.test(name)) return json({ error: "name" }, 400);
+          if (!/^(states|near|track\/[0-9a-f]{6}|(fuk|test)\/(index|[0-9a-f]{6}-\d{9,11}))$/.test(name)) return json({ error: "name" }, 400);
           await env.BUCKET.put(name, req.body, {
             customMetadata: { t: String(Date.now()) },
             httpMetadata: req.headers.get("content-encoding") === "gzip" ? { contentEncoding: "gzip" } : {},

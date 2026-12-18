@@ -4,3 +4,4 @@ feeder/token.txt
 feeder/opensky.json
 __pycache__/
 feeder/feeder.log
+feeder/flights-*.json
