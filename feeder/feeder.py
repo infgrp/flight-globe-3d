@@ -251,8 +251,8 @@ def backfill(f):
     except Exception as e:
         log("빈 구간 메우기 실패 %s: %s" % (f["cs"] or f["hex"], e))
         return
-    # 이번 비행의 항적이 맞는지: 출발 공항 근처에서 시작해야 한다.
-    if not path or km(path[0][1], path[0][2], ORIGIN[1], ORIGIN[2]) > 30:
+    # 이번 비행의 항적이 맞는지: 출발 공항 쪽에서 시작해야 한다(수신이 늦게 잡혀 조금 떨어진 곳부터일 수 있다).
+    if not path or km(path[0][1], path[0][2], ORIGIN[1], ORIGIN[2]) > 150:
         return
     have = [p[0] for p in f["pts"]]
     add = [[int(t), lat, lon, int(alt), None] for t, lat, lon, alt in path if all(abs(t - h) > 20 for h in have)]
