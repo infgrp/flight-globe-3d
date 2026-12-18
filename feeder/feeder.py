@@ -196,7 +196,7 @@ def world_loop():
 # 사이트를 보는 사람이 없어도 PC 가 켜져 있으면 계속 기록한다.
 TEST = os.environ.get("FG_TEST") == "1"  # 시험용: 인천에서 뜨는 모든 비행기를 기록
 SET = "test" if TEST else "fuk"
-ORIGIN = ("인천", 37.4602, 126.4407) if TEST else ("후쿠오카", 33.5859, 130.4507)
+ORIGIN = ("인천", 37.4602, 126.4407, "ICN") if TEST else ("후쿠오카", 33.5859, 130.4507, "FUK")
 KOREA = [("인천", 37.4602, 126.4407), ("김포", 37.5583, 126.7906), ("김해(부산)", 35.1795, 128.9382),
          ("제주", 33.5113, 126.4930), ("대구", 35.8941, 128.6589), ("청주", 36.7166, 127.4991),
          ("무안", 34.9914, 126.3828), ("양양", 38.0613, 128.6692), ("광주", 35.1264, 126.8089),
@@ -224,33 +224,88 @@ def lookup(cs):
         fr = json.loads(raw)["response"]["flightroute"]
         d = fr["destination"]
         return {"dest": d.get("municipality") or d.get("name"), "iata": d.get("iata_code"),
+                "from": (fr.get("origin") or {}).get("iata_code"),
                 "kr": d.get("country_iso_name") == "KR", "airline": (fr.get("airline") or {}).get("name")}
+    except urllib.error.HTTPError as e:
+        return {} if e.code == 404 else None  # 404 = 그런 편명 없음
     except Exception:
-        return {}
+        return None  # 연결 실패: 다음에 다시 묻는다
+
+
+routes = {}  # 편명 → 노선 (한 번 찾은 것은 다시 묻지 않는다)
+
+
+def route_of(cs):
+    if cs not in routes:
+        r = lookup(cs)
+        if r is None:
+            return {}
+        routes[cs] = r
+    return routes[cs]
+
+
+def backfill(f):
+    """인터넷이 끊겼던 동안이나 이륙 장면을 놓쳤을 때, OpenSky 의 항적으로 빈 곳을 메운다."""
+    try:
+        path = fetch_track(f["hex"])["path"]
+    except Exception as e:
+        log("빈 구간 메우기 실패 %s: %s" % (f["cs"] or f["hex"], e))
+        return
+    # 이번 비행의 항적이 맞는지: 출발 공항 근처에서 시작해야 한다.
+    if not path or km(path[0][1], path[0][2], ORIGIN[1], ORIGIN[2]) > 30:
+        return
+    have = [p[0] for p in f["pts"]]
+    add = [[int(t), lat, lon, int(alt), None] for t, lat, lon, alt in path if all(abs(t - h) > 20 for h in have)]
+    if not add:
+        return
+    p = f["pts"] = sorted(f["pts"] + add)
+    f["dep"] = min(f["dep"], p[0][0])
+    f["km"] = round(sum(km(p[i - 1][1], p[i - 1][2], p[i][1], p[i][2]) for i in range(1, len(p))), 1)
+    f["n"], f["top"], f["dirty"] = len(p), max(x[3] for x in p), True
+    log("빈 구간 메움 %s: %d점 추가" % (f["cs"] or f["hex"], len(add)))
+
+
+def start(a, late):
+    hexid, cs, tpos = a[0], a[1], a[8]
+    f = {"id": "%s-%d" % (hexid, tpos), "hex": hexid, "cs": cs, "reg": a[10], "type": a[11], "dep": int(tpos),
+         "live": True, "pts": [], "n": 0, "top": 0, "km": 0, "kr": None, "fill": late}
+    if cs:
+        r = route_of(cs)
+        f["plan"], f["airline"], f["kr"] = r.get("dest"), r.get("airline"), r.get("kr")
+    if TEST:
+        f["kr"] = True
+    rec["live"][hexid] = f
+    log("%s %s: %s → %s" % (ORIGIN[0], "출발편 발견(이륙 뒤)" if late else "이륙", cs or hexid, f.get("plan") or "?"))
+    return f
 
 
 def summary(f):
     return {k: f.get(k) for k in ("id", "hex", "cs", "reg", "type", "airline", "dep", "end", "to", "plan", "live", "n", "top", "km")}
 
 
-def record(ac, now):
+def record(ac, now, gap=False):
+    """gap: 방금까지 인터넷이 끊겨 있었다."""
     changed = False
+    asked = 0
+    if gap:
+        for f in rec["live"].values():
+            f["grace"], f["fill"] = now, True
     for a in ac:
         hexid, cs, lat, lon, alt, gs, trk, vr, tpos = a[:9]
         f = rec["live"].get(hexid)
         if not f:
-            # 공항 가까이에서 낮게, 올라가는 중이면 방금 뜬 것이다.
-            if not (alt < 2000 and vr > 1.5 and gs > 50 and km(lat, lon, ORIGIN[1], ORIGIN[2]) < 14):
+            far = km(lat, lon, ORIGIN[1], ORIGIN[2])
+            if alt < 2000 and vr > 1.5 and gs > 50 and far < 14:
+                f = start(a, False)  # 공항 가까이에서 낮게 올라가는 중 = 방금 떴다
+            elif cs and far < 450 and (cs in routes or asked < 3):
+                # 이륙 장면을 놓친 경우(인터넷이 끊겼거나 PC 가 늦게 켜졌을 때): 편명의 노선으로 알아챈다.
+                asked += cs not in routes
+                r = route_of(cs)
+                again = any(x["cs"] == cs and now - x["end"] < 3 * 3600 for x in rec["done"])
+                if r.get("from") == ORIGIN[3] and (r.get("kr") or TEST) and not again:
+                    f = start(a, True)
+            if not f:
                 continue
-            f = {"id": "%s-%d" % (hexid, tpos), "hex": hexid, "cs": cs, "reg": a[10], "type": a[11], "dep": int(tpos),
-                 "live": True, "pts": [], "n": 0, "top": 0, "km": 0, "kr": None}
-            if cs:
-                r = lookup(cs)
-                f["plan"], f["airline"], f["kr"] = r.get("dest"), r.get("airline"), r.get("kr")
-            if TEST:
-                f["kr"] = True
-            rec["live"][hexid] = f
-            log("%s 이륙: %s → %s" % (ORIGIN[0], cs or hexid, f.get("plan") or "?"))
         p = f["pts"]
         if p and tpos - p[-1][0] < 8:
             continue
@@ -267,13 +322,15 @@ def record(ac, now):
             del rec["live"][hexid]
             continue
         t, lat, lon, alt = f["pts"][-1][:4]
-        quiet = now - t
+        quiet = now - max(t, f.get("grace", 0))  # 우리 쪽 인터넷이 끊겼던 시간은 빼고 센다
         near = min(KOREA, key=lambda k: km(lat, lon, k[1], k[2]))
         d = km(lat, lon, near[1], near[2])
         up = t - f["dep"] > 600  # 뜬 지 10분은 지나야 착륙으로 본다
         landed = up and ((d < 8 and alt < 500) or (quiet > 150 and d < 30 and alt < 1800))
         if landed:
             f["to"], f["kr"] = near[0], True
+            if any(b[0] - a[0] > 90 for a, b in zip(f["pts"], f["pts"][1:])):
+                backfill(f)
         elif quiet < 600 and now - f["dep"] < 4 * 3600:
             continue
         f["live"] = False
@@ -284,6 +341,11 @@ def record(ac, now):
             push_flight(f)
             rec["done"].insert(0, summary(f))
             log("%s 도착: %s (%d분, %dkm)" % (f.get("to") or "범위 밖", f["cs"] or hexid, (f["end"] - f["dep"]) / 60, f["km"]))
+    for f in rec["live"].values():
+        if f.get("fill") and f.get("kr") is not False and f["pts"]:
+            f["fill"] = False
+            backfill(f)
+            changed = True
     if not changed:
         return
     rec["done"] = [x for x in rec["done"] if now - x["dep"] < 14 * 86400][:300]
@@ -312,14 +374,19 @@ def push_flight(f):
 
 def near_loop():
     """한반도 주변 자료. 보는 사람이 있으면 10초마다, 없으면 기록용으로 15초마다 두 곳만."""
+    last_ok = 0
     while True:
         t = time.time()
         active = state["active"]
         try:
             data = fetch_near(NEAR if active else NEAR[:2])
+            gap = last_ok and t - last_ok > 60
+            if gap:
+                log("인터넷이 %d초 동안 끊겼다가 돌아왔습니다" % (t - last_ok))
+            last_ok = t
+            record(data["ac"], time.time(), gap)
             if active:
                 site("/api/feed/near", data)
-            record(data["ac"], time.time())
         except Exception as e:
             log("한반도 주변 자료 실패:", e)
         time.sleep(max(1.0, (10 if active else 15) - (time.time() - t)))
