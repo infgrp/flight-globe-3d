@@ -233,6 +233,7 @@ def lookup(cs):
 
 
 routes = {}  # 편명 → 노선 (한 번 찾은 것은 다시 묻지 않는다)
+wrong = {}  # 편명 → 시각. 노선표와 달리 실제로는 다른 구간을 날고 있던 편
 
 
 def route_of(cs):
@@ -245,30 +246,34 @@ def route_of(cs):
 
 
 def backfill(f):
-    """인터넷이 끊겼던 동안이나 이륙 장면을 놓쳤을 때, OpenSky 의 항적으로 빈 곳을 메운다."""
+    """인터넷이 끊겼던 동안이나 이륙 장면을 놓쳤을 때, OpenSky 의 항적으로 빈 곳을 메운다.
+    돌려주는 값: True = 출발 공항에서 시작한 항적이 맞다, False = 아니다, None = 받지 못했다."""
     try:
         path = fetch_track(f["hex"])["path"]
     except Exception as e:
         log("빈 구간 메우기 실패 %s: %s" % (f["cs"] or f["hex"], e))
-        return
+        return None
     # 이번 비행의 항적이 맞는지: 출발 공항 쪽에서 시작해야 한다(수신이 늦게 잡혀 조금 떨어진 곳부터일 수 있다).
-    if not path or km(path[0][1], path[0][2], ORIGIN[1], ORIGIN[2]) > 150:
-        return
+    if not path:
+        return None
+    if km(path[0][1], path[0][2], ORIGIN[1], ORIGIN[2]) > 150:
+        return False
     have = [p[0] for p in f["pts"]]
     add = [[int(t), lat, lon, int(alt), None] for t, lat, lon, alt in path if all(abs(t - h) > 20 for h in have)]
     if not add:
-        return
-    p = f["pts"] = sorted(f["pts"] + add)
+        return True
+    p = f["pts"] = sorted(f["pts"] + add, key=lambda x: x[0])
     f["dep"] = min(f["dep"], p[0][0])
     f["km"] = round(sum(km(p[i - 1][1], p[i - 1][2], p[i][1], p[i][2]) for i in range(1, len(p))), 1)
     f["n"], f["top"], f["dirty"] = len(p), max(x[3] for x in p), True
     log("빈 구간 메움 %s: %d점 추가" % (f["cs"] or f["hex"], len(add)))
+    return True
 
 
 def start(a, late):
     hexid, cs, tpos = a[0], a[1], a[8]
     f = {"id": "%s-%d" % (hexid, tpos), "hex": hexid, "cs": cs, "reg": a[10], "type": a[11], "dep": int(tpos),
-         "live": True, "pts": [], "n": 0, "top": 0, "km": 0, "kr": None, "fill": late}
+         "live": True, "pts": [], "n": 0, "top": 0, "km": 0, "kr": None, "fill": late, "late": late}
     if cs:
         r = route_of(cs)
         f["plan"], f["airline"], f["kr"] = r.get("dest"), r.get("airline"), r.get("kr")
@@ -302,6 +307,7 @@ def record(ac, now, gap=False):
                 asked += cs not in routes
                 r = route_of(cs)
                 again = any(x["cs"] == cs and now - x["end"] < 3 * 3600 for x in rec["done"])
+                again = again or now - wrong.get(cs, 0) < 3 * 3600
                 if r.get("from") == ORIGIN[3] and (r.get("kr") or TEST) and not again:
                     f = start(a, True)
             if not f:
@@ -341,11 +347,21 @@ def record(ac, now, gap=False):
             push_flight(f)
             rec["done"].insert(0, summary(f))
             log("%s 도착: %s (%d분, %dkm)" % (f.get("to") or "범위 밖", f["cs"] or hexid, (f["end"] - f["dep"]) / 60, f["km"]))
-    for f in rec["live"].values():
-        if f.get("fill") and f.get("kr") is not False and f["pts"]:
+    for hexid, f in list(rec["live"].items()):
+        if not (f.get("fill") and f.get("kr") is not False and f["pts"]) or now - f.get("fillAt", 0) < 60:
+            continue
+        f["fillAt"] = now
+        ok = backfill(f)
+        changed = True
+        if not f.get("late"):
             f["fill"] = False
-            backfill(f)
-            changed = True
+        elif ok:  # 이륙 장면은 놓쳤지만 항적이 출발 공항에서 시작했다 = 맞다
+            f["fill"] = f["late"] = False
+        elif ok is False:  # 노선표와 달리 다른 구간을 날고 있다 = 버린다
+            wrong[f["cs"]] = now
+            del rec["live"][hexid]
+            log("%s 출발편이 아니어서 뺌: %s" % (ORIGIN[0], f["cs"]))
+        # None(항적을 받지 못함)이면 1분 뒤에 다시 확인한다.
     if not changed:
         return
     rec["done"] = [x for x in rec["done"] if now - x["dep"] < 14 * 86400][:300]
