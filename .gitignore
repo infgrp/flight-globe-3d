@@ -3,3 +3,4 @@ node_modules/
 feeder/token.txt
 feeder/opensky.json
 __pycache__/
+feeder/feeder.log

@@ -15,6 +15,7 @@
 import gzip
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -33,8 +34,26 @@ with open(os.path.join(HERE, "token.txt"), encoding="utf-8") as f:
     TOKEN = f.read().strip()
 
 
+# 창 없이(pythonw) 켜졌을 때는 화면 대신 feeder/feeder.log 에 적는다.
+LOG = None
+if sys.stdout is None:
+    _p = os.path.join(HERE, "feeder.log")
+    if os.path.exists(_p) and os.path.getsize(_p) > 1000000:
+        os.remove(_p)
+    LOG = open(_p, "a", encoding="utf-8")
+
+
 def log(*a):
-    print(time.strftime("%H:%M:%S"), *a, flush=True)
+    print(time.strftime("%m-%d %H:%M:%S"), *a, flush=True, file=LOG)
+
+
+# 두 번 켜지지 않게 한다(자동 시작과 직접 실행이 겹칠 때).
+_lock = socket.socket()
+try:
+    _lock.bind(("127.0.0.1", 47613))
+except OSError:
+    log("이미 켜져 있어서 이 창은 끝냅니다.")
+    sys.exit(0)
 
 
 def http(url, headers=None, data=None, method="GET", timeout=30):

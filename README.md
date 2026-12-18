@@ -29,6 +29,9 @@ https://flight-globe-3d.infgrp.workers.dev
 python feeder/feeder.py
 ```
 
+이 PC에는 윈도우 시작프로그램(`shell:startup`의 `flight-globe-feeder` 바로 가기)으로 등록해 두어서,
+로그인하면 창 없이 자동으로 켜집니다. 기록은 `feeder/feeder.log`에 남고, 이미 켜져 있으면 두 번째는 바로 끝납니다.
+
 - 사이트를 보는 사람이 있을 때만 자료를 받습니다.
 - 전 세계 자료는 계정 없이 하루 약 100번까지 받을 수 있습니다(처음에는 1분마다, 한도가 줄면 2~15분마다).
   OpenSky 계정의 API 키를 `feeder/opensky.json`에 `{"client_id": "...", "client_secret": "..."}`로 넣으면 한도가 열 배가 됩니다.
