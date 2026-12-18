@@ -25,15 +25,25 @@ function markSeen(env, ctx) {
   ctx.waitUntil(env.BUCKET.put("seen", String(seenPut)));
 }
 
+// "내 비행기" 편명. 모든 기기가 같이 보도록 여기에 두고, 위치 자료를 내줄 때 함께 알려 준다.
+let mine = { v: "", at: 0 };
+async function getMine(env) {
+  if (Date.now() - mine.at > 5000) {
+    const o = await env.BUCKET.get("mine");
+    mine = { v: o ? (await o.text()).slice(0, 8) : "", at: Date.now() };
+  }
+  return mine.v;
+}
+
 // 보관된 자료 내주기. since 가 지금 자료와 같으면 내용 없이 204.
 async function give(env, name, since) {
-  const m = memo[name];
-  if (since && m && m.t === since && Date.now() - m.at < 2500) return new Response(null, { status: 204, headers: { "x-now": String(Date.now()), "x-t": m.t } });
+  const m = memo[name], my = await getMine(env);
+  if (since && m && m.t === since && Date.now() - m.at < 2500) return new Response(null, { status: 204, headers: { "x-now": String(Date.now()), "x-t": m.t, "x-mine": my } });
   const o = await env.BUCKET.get(name);
   if (!o) return json({ error: "empty" }, 404);
   const t = (o.customMetadata && o.customMetadata.t) || "0";
   memo[name] = { t, at: Date.now() };
-  const head = { "x-now": String(Date.now()), "x-t": t, "cache-control": "no-store" };
+  const head = { "x-now": String(Date.now()), "x-t": t, "x-mine": my, "cache-control": "no-store" };
   if (since && since === t) {
     o.body.cancel();
     return new Response(null, { status: 204, headers: head });
@@ -85,6 +95,14 @@ export default {
         return await give(env, "states", u.searchParams.get("since"));
       }
       if (req.method === "GET" && p === "/api/near") return await give(env, "near", u.searchParams.get("since"));
+      // "내 비행기" 편명 바꾸기 (비우면 지움)
+      if (req.method === "PUT" && p === "/api/mine") {
+        const cs = String((await req.json()).cs || "").toUpperCase();
+        if (!/^[A-Z0-9]{0,8}$/.test(cs)) return json({ error: "cs" }, 400);
+        await env.BUCKET.put("mine", cs);
+        mine = { v: cs, at: Date.now() };
+        return json({ ok: true, cs });
+      }
       // 기록해 둔 비행(후쿠오카 → 한국): 목록 또는 한 편의 항적
       if (req.method === "GET" && p === "/api/route") {
         const set = u.searchParams.get("set") === "test" ? "test" : "fuk";

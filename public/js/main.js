@@ -334,6 +334,9 @@ async function poll(name, world) {
     const r = await fetch(`/api/${name}${since ? "?since=" + since : ""}`, { cache: "no-store" });
     const xn = Number(r.headers.get("x-now"));
     if (xn) offset = xn - Date.now();
+    // 다른 기기에서 정한 "내 비행기"를 따라간다.
+    const xm = r.headers.get("x-mine");
+    if (xm !== null && xm !== mine && Date.now() - mineSetAt > 12000) setMine(xm, true);
     if (r.status === 200) {
       const d = await r.json();
       if (world) worldPollT = r.headers.get("x-t"); else nearPollT = r.headers.get("x-t");
@@ -607,8 +610,15 @@ const mineLabel = document.createElement("div");
 mineLabel.className = "mineL";
 $("labels").append(mineLabel);
 
-function setMine(cs) {
-  mine = normCs(cs);
+let mineSetAt = 0; // 내가 방금 바꿨으면 잠깐은 서버의 옛 값을 따르지 않는다
+function setMine(cs, fromServer) {
+  const v = normCs(cs).slice(0, 8);
+  if (v === mine) { $("mineIn").value = mine; return; }
+  mine = v;
+  if (!fromServer) {
+    mineSetAt = Date.now();
+    fetch("/api/mine", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ cs: mine }) }).catch(() => {});
+  }
   if (mine) localStorage.setItem("fg.mine", mine); else localStorage.removeItem("fg.mine");
   $("mineIn").value = mine;
   rebuild();
@@ -618,7 +628,7 @@ function setMine(cs) {
 function showMine() {
   const b = $("mineBtn"), st = $("mineSt");
   b.hidden = !mine;
-  if (!mine) { st.textContent = "편명을 적어 두면 그 비행기가 금빛으로 크게 표시됩니다."; return; }
+  if (!mine) { st.textContent = "편명을 적어 두면 그 비행기가 금빛으로 크게 표시됩니다. 다른 기기에서도 같이 보입니다."; return; }
   const up = mineI >= 0, rec = recList.find((f) => f.cs === mine);
   b.textContent = up ? `★ 내 비행기 ${mine} 비행 중` : `★ 내 비행기 ${mine}`;
   b.classList.toggle("on", up);
