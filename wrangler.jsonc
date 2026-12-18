@@ -1,0 +1,7 @@
+{
+  "name": "flight-globe-3d",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-16",
+  "assets": { "directory": "public" },
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "flight-globe" }]
+}

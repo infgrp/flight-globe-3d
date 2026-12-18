@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>실시간 항적 지구본</title>
+<meta name="description" content="지금 하늘을 날고 있는 비행기를 3D 지구본 위에서 실시간으로 봅니다.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E✈%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<link rel="stylesheet" href="css/app.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="labels"></div>
+<div id="tip" class="glass"></div>
+
+<header id="head" class="glass">
+  <div class="brand"><span class="logo">✈</span>
+    <div><h1>실시간 항적 지구본</h1><p id="count">하늘을 살펴보는 중…</p></div>
+  </div>
+  <div id="status"><i></i><span>연결 중</span></div>
+</header>
+
+<div id="search" class="glass">
+  <input id="q" type="search" placeholder="편명·등록부호 찾기 (예: KAL, HL8)" autocomplete="off" spellcheck="false">
+  <ul id="found"></ul>
+</div>
+
+<aside id="card" class="glass" hidden>
+  <button id="cardX" class="x" aria-label="닫기">✕</button>
+  <div class="cs"><b id="iCs">-</b><span id="iAir"></span></div>
+  <div id="iRoute" class="route" hidden></div>
+  <dl>
+    <div><dt>고도</dt><dd id="iAlt">-</dd></div>
+    <div><dt>속력</dt><dd id="iSpd">-</dd></div>
+    <div><dt>방향</dt><dd id="iTrk">-</dd></div>
+    <div><dt>오르내림</dt><dd id="iVr">-</dd></div>
+    <div><dt>기종</dt><dd id="iType">-</dd></div>
+    <div><dt>등록부호</dt><dd id="iReg">-</dd></div>
+    <div><dt>등록 국가</dt><dd id="iCty">-</dd></div>
+    <div><dt>지금 위치</dt><dd id="iPos">-</dd></div>
+  </dl>
+  <p id="iSeen" class="dim"></p>
+  <div class="row">
+    <button id="follow" class="btn">🎥 따라가기</button>
+    <span id="iTrack" class="dim"></span>
+  </div>
+</aside>
+
+<div id="legend" class="glass">
+  <div class="lgT">고도</div>
+  <div class="bar"></div>
+  <div class="ticks"><span>0</span><span>4</span><span>8</span><span>12 km</span></div>
+  <div class="tog">
+    <label><input type="checkbox" id="tTrail" checked><span>항적</span></label>
+    <label><input type="checkbox" id="tLabel" checked><span>이름표</span></label>
+    <label><input type="checkbox" id="tNight" checked><span>낮과 밤</span></label>
+    <label><input type="checkbox" id="tSpin"><span>자동 회전</span></label>
+  </div>
+</div>
+
+<nav id="dock" class="glass">
+  <button data-v="world">🌏 전체</button>
+  <button data-v="korea">한국</button>
+  <button data-v="asia">동아시아</button>
+  <button data-v="europe">유럽</button>
+  <button data-v="america">북미</button>
+  <button id="howBtn">ⓘ 원리</button>
+</nav>
+
+<div id="note" class="glass" hidden></div>
+
+<div id="how" hidden>
+  <div class="glass sheet">
+    <button id="howX" class="x" aria-label="닫기">✕</button>
+    <h2>어떻게 보이는 걸까요?</h2>
+    <h3>① 비행기가 스스로 위치를 알립니다</h3>
+    <p>여객기는 위성으로 잰 자기 위치·고도·속력·방향을 1초에 한두 번씩 전파(1090 MHz)에 실어 사방으로 내보냅니다. 이 방식을 <b>ADS-B</b>라고 합니다. 전 세계 사람들이 집에 작은 안테나를 세워 이 신호를 받아 모으고, 그 자료가 공개됩니다.</p>
+    <h3>② 받은 위치 사이는 계산으로 잇습니다</h3>
+    <p>위치는 몇 초~몇 분 간격으로 들어옵니다. 그 사이에는 마지막 위치에서 속력과 방향 그대로 날았다고 보고 지구의 큰 원(대권)을 따라 조금씩 옮겨 그립니다. 그래서 새 위치가 들어오면 비행기가 살짝 자리를 고칠 때가 있습니다.</p>
+    <h3>③ 색과 꼬리</h3>
+    <p>색은 고도입니다(노랑: 낮음 → 초록 → 하늘 → 보라: 높음). 고도는 잘 보이도록 실제보다 12배 높게 그렸습니다. 꼬리의 밝은 선은 화면을 연 뒤 실제로 받은 위치를 이은 것이고, 비행기를 누르면 이륙부터 지금까지의 실제 항적이 그려집니다.</p>
+    <h3>④ 낮과 밤</h3>
+    <p>지금 시각의 태양 위치를 계산해 낮인 곳과 밤인 곳을 나눠 그립니다. 밤인 곳에는 도시의 불빛이 보입니다.</p>
+    <p class="dim">자료: OpenSky Network(전 세계), adsb.fi(한반도 주변), adsbdb(노선·기종), NASA Blue Marble / Black Marble(지구 사진), Natural Earth(국경). 안테나가 없는 바다 한가운데나 일부 지역은 비행기가 있어도 보이지 않습니다.</p>
+  </div>
+</div>
+
+<div id="load"><div class="spin"></div><p>지구를 준비하는 중…</p></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

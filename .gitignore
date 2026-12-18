@@ -1,0 +1,5 @@
+node_modules/
+.wrangler/
+feeder/token.txt
+feeder/opensky.json
+__pycache__/
