@@ -49,7 +49,7 @@ dl { margin: 12px 0 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 9px
 dl div { min-width: 0; }
 dt { font-size: 11.5px; color: rgba(220, 232, 255, .58); }
 dd { margin: 1px 0 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.row { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-top: 10px; }
 .btn { border: 1px solid rgba(190, 215, 255, .3); background: rgba(255, 255, 255, .1); border-radius: 12px; padding: 8px 12px; cursor: pointer; font-size: 13.5px; white-space: nowrap; }
 .btn:hover { background: rgba(255, 255, 255, .2); }
 .btn.on { background: linear-gradient(135deg, #5aa9ff, #9b7bff); border-color: transparent; }
@@ -67,6 +67,17 @@ dd { margin: 1px 0 0; font-size: 14px; font-weight: 600; font-variant-numeric: t
 #fukSum:not(:empty) { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(0, 0, 0, .26); }
 #fukSum dl { margin: 8px 0 0; }
 #fukSum dd { font-size: 13px; }
+
+#mineBtn { position: fixed; top: 22px; left: 50%; transform: translateX(-50%); z-index: 6; white-space: nowrap;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 8px 30px rgba(0, 0, 0, .45); }
+#iTrack { flex-basis: 100%; }
+#mineBtn.on, #mineSet.on { background: linear-gradient(135deg, #ffcf5a, #ff9d3c); color: #2a1800; border-color: transparent; font-weight: 700; }
+.mineRow { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: #ffd76a; font-weight: 600; white-space: nowrap; }
+.mineRow input { flex: 1; min-width: 0; border: 1px solid rgba(255, 215, 106, .4); outline: 0; background: rgba(0, 0, 0, .28); border-radius: 10px; padding: 7px 10px; font-size: 13.5px; text-transform: uppercase; }
+#mineSt { margin: 6px 0 0; }
+#fukList li.mine { background: rgba(255, 207, 90, .16); }
+#fukList li.mine b { color: #ffd76a; }
+#labels .mineL { color: #ffd76a; font-size: 14px; font-weight: 800; text-shadow: 0 0 6px #000, 0 0 3px #000, 0 0 14px rgba(255, 170, 40, .8); }
 
 #legend { position: fixed; left: 14px; bottom: 14px; width: 200px; padding: 12px 14px; z-index: 5; }
 .lgT { font-size: 12px; color: rgba(220, 232, 255, .7); margin-bottom: 6px; }
@@ -119,6 +130,9 @@ dd { margin: 1px 0 0; font-size: 14px; font-weight: 600; font-variant-numeric: t
   #dock { bottom: 8px; left: 8px; right: 8px; transform: none; overflow-x: auto; justify-content: flex-start; }
   #dock button { padding: 9px 11px; }
   #note { top: 124px; }
+  #mineBtn { top: auto; left: auto; transform: none; right: 8px; bottom: 64px; }
+  body.sel #mineBtn { display: none; }
+  .row { flex-wrap: wrap; }
   #fuk { top: 124px; left: 8px; right: 8px; width: auto; max-height: 42vh; }
   body.rec #legend, body.sel #fuk { display: none; }
 }

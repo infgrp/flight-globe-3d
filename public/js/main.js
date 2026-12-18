@@ -201,6 +201,15 @@ let offset = 0; // 서버 시계 - 내 시계 (ms)
 let worldT = 0, nearT = 0, dataT = 0; // 받은 자료의 시각(초)
 let live = false, sinceLoad = performance.now();
 let sel = null, follow = false;
+// 내가 탈 비행기(편명). 이 브라우저에 기억해 둔다.
+const AIRLINE = { KE: "KAL", OZ: "AAR", "7C": "JJA", LJ: "JNA", TW: "TWB", ZE: "ESR", BX: "ABL", RS: "ASV", YP: "APZ", RF: "EOK", JL: "JAL", NH: "ANA", "7G": "SFJ" };
+// 항공권의 편명(KE782)을 관제용 편명(KAL782)으로 바꾼다.
+function normCs(v) {
+  v = (v || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const m = v.match(/^([A-Z][A-Z0-9]|[0-9][A-Z])0*(\d{1,4})$/);
+  return m && AIRLINE[m[1]] ? AIRLINE[m[1]] + m[2] : v;
+}
+let mine = localStorage.getItem("fg.mine") || "", mineI = -1;
 const serverNow = () => (Date.now() + offset) / 1000;
 // 자료가 끊겼으면 마지막 자료 시각에 멈춰서 보여 준다.
 const simNow = () => (live ? serverNow() : dataT || serverNow());
@@ -244,9 +253,11 @@ function rebuild() {
   const tp = trailGeo.attributes.position.array, tcol = trailGeo.attributes.color.array;
   const n = new THREE.Vector3(), e = new THREE.Vector3(), v = new THREE.Vector3();
   let k = 0;
+  mineI = -1;
   for (let i = 0; i < N; i++) {
     const p = list[i];
     p.i = i;
+    if (mine && p.cs === mine) mineI = i;
     V(p.lat, p.lon, 1, v);
     const la = p.lat * RAD, lo = p.lon * RAD, th = p.trk * RAD;
     n.set(-Math.sin(la) * Math.cos(lo), Math.cos(la), Math.sin(la) * Math.sin(lo)); // 북쪽
@@ -257,6 +268,7 @@ function rebuild() {
     ALT[i] = p.alt; GS[i] = p.gs; VR[i] = p.vr; TP[i] = p.tpos;
     altColor(p.alt, col, i * 3);
     altColor(p.alt, tc, i * 6, 0.9);
+    if (i === mineI) { col[i * 3] = 1; col[i * 3 + 1] = 0.9; col[i * 3 + 2] = 0.45; } // 내 비행기는 금빛
     tc[i * 6 + 3] = tc[i * 6 + 4] = tc[i * 6 + 5] = 0;
     // 항적 선분
     const h = p.hist, m = h.length / 5;
@@ -277,6 +289,7 @@ function rebuild() {
   trailGeo.attributes.position.needsUpdate = true;
   trailGeo.attributes.color.needsUpdate = true;
   if (sel && !planes.has(sel.hex)) select(null);
+  showMine();
   $("count").textContent = N ? `지금 하늘에 ${N.toLocaleString("ko-KR")}대` : "하늘을 살펴보는 중…";
 }
 
@@ -295,7 +308,7 @@ function advance() {
     const px = P[o] * c + H[o] * sn, py = P[o + 1] * c + H[o + 1] * sn, pz = P[o + 2] * c + H[o + 2] * sn;
     const hx = -P[o] * sn + H[o] * c, hy = -P[o + 1] * sn + H[o + 1] * c, hz = -P[o + 2] * sn + H[o + 2] * c;
     const hide = dt >= 1500 || (alt <= 0 && VR[i] < 0);
-    const k = hide ? 0 : s;
+    const k = hide ? 0 : i === mineI ? s * 2.2 : s; // 내 비행기는 크게
     const a = Math.max(alt, 0);
     NOWALT[i] = a;
     const r = 1 + LIFT + a * ALTK;
@@ -389,6 +402,9 @@ function select(p, fly) {
   resize();
   if (!p) { follow = false; $("follow").classList.remove("on"); return; }
   $("iCs").textContent = p.cs || p.hex.toUpperCase();
+  $("mineSet").hidden = !p.cs;
+  $("mineSet").textContent = p.cs && p.cs === mine ? "★ 내 비행기" : "☆ 내 비행기로";
+  $("mineSet").classList.toggle("on", !!p.cs && p.cs === mine);
   $("iAir").textContent = "";
   $("iRoute").hidden = true;
   $("iTrack").textContent = "";
@@ -536,11 +552,13 @@ async function loadRoutes() {
     for (const f of recList) {
       if (md(f.dep) !== day) { day = md(f.dep); const h = document.createElement("li"); h.className = "day"; h.textContent = day; ul.append(h); }
       const li = document.createElement("li"), b = document.createElement("b"), s = document.createElement("span"), c = document.createElement("i");
-      b.textContent = f.cs || f.hex.toUpperCase();
+      b.textContent = (mine && f.cs === mine ? "★ " : "") + (f.cs || f.hex.toUpperCase());
+      if (mine && f.cs === mine) li.classList.add("mine");
+      li.dataset.id = f.id;
       s.textContent = `${hm(f.dep)} 출발 → ${f.to || f.plan || "행선지 확인 중"}${f.live ? "" : " " + hm(f.end) + " 도착"}`;
       c.textContent = f.live ? "비행 중" : dur(f.end - f.dep);
       if (f.live) c.className = "live";
-      if (recOpen === f.id) li.className = "on";
+      if (recOpen === f.id) li.classList.add("on");
       li.append(b, c, s);
       li.onclick = () => openRoute(f, true);
       ul.append(li);
@@ -569,7 +587,7 @@ async function openRoute(f, fly) {
     row("비행 시간", dur(secs)), row("날아간 거리", `${num(d.km)} km`), row("가장 높이", `${num(d.top)} m`), row("평균 속력", `${num(d.km / Math.max(secs, 1) * 3600)} km/h`),
     row("기종", d.type || "-"), row("등록부호", d.reg || "-"));
   $("fukSum").replaceChildren(mk("b", `${d.cs || d.hex.toUpperCase()}${d.airline ? " · " + d.airline : ""}`), dl);
-  document.querySelectorAll("#fukList li").forEach((li) => li.classList.toggle("on", li.firstChild && li.firstChild.textContent === (f.cs || f.hex.toUpperCase()) && li.textContent.includes(hm(f.dep))));
+  document.querySelectorAll("#fukList li").forEach((li) => li.classList.toggle("on", li.dataset.id === f.id));
   if (fly) {
     const mid = V(a[1], a[2]).add(V(z[1], z[2])).normalize();
     follow = false; $("follow").classList.remove("on");
@@ -578,6 +596,41 @@ async function openRoute(f, fly) {
     if (p) select(p, false);
   }
 }
+// 내 비행기 정하기·표시
+const mineRing = new THREE.Mesh(
+  new THREE.RingGeometry(1.25, 1.5, 48).rotateX(Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0xffd76a, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false, toneMapped: false })
+);
+mineRing.matrixAutoUpdate = false; mineRing.visible = false; mineRing.renderOrder = 6;
+scene.add(mineRing);
+const mineLabel = document.createElement("div");
+mineLabel.className = "mineL";
+$("labels").append(mineLabel);
+
+function setMine(cs) {
+  mine = normCs(cs);
+  if (mine) localStorage.setItem("fg.mine", mine); else localStorage.removeItem("fg.mine");
+  $("mineIn").value = mine;
+  rebuild();
+  if (sel) select(sel, false);
+  if (!$("fuk").hidden) loadRoutes();
+}
+function showMine() {
+  const b = $("mineBtn"), st = $("mineSt");
+  b.hidden = !mine;
+  if (!mine) { st.textContent = "편명을 적어 두면 그 비행기가 금빛으로 크게 표시됩니다."; return; }
+  const up = mineI >= 0, rec = recList.find((f) => f.cs === mine);
+  b.textContent = up ? `★ 내 비행기 ${mine} 비행 중` : `★ 내 비행기 ${mine}`;
+  b.classList.toggle("on", up);
+  st.textContent = up ? `${mine}편이 지금 날고 있습니다.` : rec && !rec.live ? `${mine}편은 ${hm(rec.end)}에 도착했습니다. 아래 목록에서 항적을 볼 수 있습니다.` : `${mine}편은 아직 뜨지 않았습니다. 뜨면 자동으로 표시됩니다.`;
+}
+function goMine() {
+  if (mineI >= 0) {
+    select(list[mineI], true);
+    follow = true; $("follow").classList.add("on");
+  } else { toggleRoutes(true); const f = recList.find((x) => x.cs === mine); if (f) openRoute(f, true); }
+}
+
 function toggleRoutes(on) {
   $("fuk").hidden = !on;
   document.body.classList.toggle("rec", on);
@@ -696,6 +749,11 @@ $("follow").onclick = () => {
   if (follow && sel) { const o = sel.i * 3; flyDir(new THREE.Vector3(CUR[o], CUR[o + 1], CUR[o + 2]).normalize(), Math.min(camera.position.length(), 1.35), 1.2); }
 };
 document.querySelectorAll("#dock [data-v]").forEach((b) => (b.onclick = () => flyTo(b.dataset.v)));
+$("mineBtn").onclick = goMine;
+$("mineSet").onclick = () => sel && setMine(sel.cs === mine ? "" : sel.cs);
+$("mineIn").value = mine;
+$("mineIn").addEventListener("change", () => setMine($("mineIn").value));
+$("mineIn").addEventListener("keydown", (e) => { if (e.key === "Enter") $("mineIn").blur(); });
 $("fukBtn").onclick = () => toggleRoutes($("fuk").hidden);
 $("fukX").onclick = () => toggleRoutes(false);
 $("howBtn").onclick = () => ($("how").hidden = false);
@@ -789,6 +847,14 @@ function frame(now) {
     }
     if (now - cardAt > 500) { cardAt = now; fillCard(); }
   }
+  if (mineI >= 0) {
+    const q = mineI * 16, m = planeMesh.instanceMatrix.array, pulse = 1 + 0.18 * Math.sin(now / 320);
+    _m.fromArray(m, q).scale(_v.set(pulse, pulse, pulse));
+    mineRing.matrix.copy(_m);
+    mineRing.visible = m[q + 14] < 5;
+    mineLabel.textContent = "★ 내 비행기 " + mine;
+    if (!place(mineLabel, _p.set(m[q + 12], m[q + 13], m[q + 14]), 16, -22)) mineLabel.style.display = "none";
+  } else { mineRing.visible = false; mineLabel.style.display = "none"; }
   labels(now);
   renderer.render(scene, camera);
 }

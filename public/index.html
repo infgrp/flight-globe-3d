@@ -20,6 +20,7 @@
 <div id="labels"></div>
 <div id="tip" class="glass"></div>
 
+<button id="mineBtn" class="btn" hidden></button>
 <header id="head" class="glass">
   <div class="brand"><span class="logo">✈</span>
     <div><h1>실시간 항적 지구본</h1><p id="count">하늘을 살펴보는 중…</p></div>
@@ -49,6 +50,7 @@
   <p id="iSeen" class="dim"></p>
   <div class="row">
     <button id="follow" class="btn">🎥 따라가기</button>
+    <button id="mineSet" class="btn">☆ 내 비행기로</button>
     <span id="iTrack" class="dim"></span>
   </div>
 </aside>
@@ -57,6 +59,8 @@
   <button id="fukX" class="x" aria-label="닫기">✕</button>
   <h2 id="fukT">후쿠오카 → 한국</h2>
   <p id="fukSub" class="dim"></p>
+  <label class="mineRow"><span>★ 내 비행기</span><input id="mineIn" placeholder="편명 (예: KE782)" autocomplete="off" spellcheck="false"></label>
+  <p id="mineSt" class="dim"></p>
   <div id="fukSum"></div>
   <ul id="fukList"></ul>
 </aside>
