@@ -779,10 +779,12 @@ function search() {
   const q = $("q").value.trim().toUpperCase().replace(/\s+/g, "");
   found.innerHTML = "";
   if (q.length < 2) return;
+  // 항공권 편명(LJ204)은 관제용 편명(JNA204)으로도 찾는다. 항공사 두 글자만 적어도 된다.
+  const q2 = AIRLINE[q] || normCs(q);
   const hit = [];
   for (const p of list) {
     const cs = p.cs || "", reg = (p.reg || "").toUpperCase().replace("-", "");
-    if (cs.startsWith(q) || reg.startsWith(q.replace("-", "")) || p.hex.toUpperCase() === q) hit.push(p);
+    if (cs.startsWith(q) || (q2 !== q && cs.startsWith(q2)) || reg.startsWith(q.replace("-", "")) || p.hex.toUpperCase() === q) hit.push(p);
     if (hit.length >= 8) break;
   }
   if (!hit.length) { const li = document.createElement("li"); li.textContent = "지금 떠 있는 비행기 중에는 없습니다"; li.style.cursor = "default"; found.append(li); return; }
