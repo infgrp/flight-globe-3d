@@ -423,13 +423,15 @@ def near_loop():
         active = state["active"]
         try:
             data = fetch_near(NEAR if active else NEAR[:2])
-            mine = state["mine"]
-            if mine and not any(a[1] == mine for a in data["ac"]):
-                try:
-                    time.sleep(1.1)
-                    data["ac"] += fetch_mine(mine)
-                except Exception as e:
-                    log("내 비행기 찾기 실패:", e)
+            # 내 비행기로 정한 편은(나중에 다른 편으로 바뀌어도, 기록 중이면) 계속 찾아 온다.
+            want = {state["mine"]} | {f["cs"] for f in rec["live"].values() if f.get("mine")}
+            for mine in want:
+                if mine and not any(a[1] == mine for a in data["ac"]):
+                    try:
+                        time.sleep(1.1)
+                        data["ac"] += fetch_mine(mine)
+                    except Exception as e:
+                        log("내 비행기 찾기 실패:", e)
             gap = last_ok and t - last_ok > 60
             if gap:
                 log("인터넷이 %d초 동안 끊겼다가 돌아왔습니다" % (t - last_ok))

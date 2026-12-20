@@ -541,6 +541,33 @@ const hm = (t) => new Date(t * 1000).toLocaleTimeString("ko-KR", { hour: "2-digi
 const md = (t) => new Date(t * 1000).toLocaleDateString("ko-KR", { month: "numeric", day: "numeric", weekday: "short" });
 const dur = (s) => { const m = Math.round(s / 60); return (m >= 60 ? Math.floor(m / 60) + "시간 " : "") + (m % 60) + "분"; };
 
+// 목록 창 제목: 내 비행기를 정해 두었으면 그 편의 출발지 → 도착지, 아니면 "후쿠오카 → 한국".
+// 출발지는 기록된 항적의 첫 점에서 가장 가까운 공항, 도착지는 실제로 내린 공항(내리기 전에는 노선표의 도착지).
+const KO_CITY = { Seoul: "서울", Busan: "부산", Jeju: "제주", Daegu: "대구", Cheongju: "청주", Muan: "무안", Tokyo: "도쿄", Osaka: "오사카", Fukuoka: "후쿠오카", Sapporo: "삿포로", Nagoya: "나고야", Okinawa: "오키나와" };
+const fromOf = {};
+function nearAirport(lat, lon) {
+  const v = V(lat, lon);
+  let best = null, bd = 60 / 6371; // 60km 안에서 가장 가까운 공항
+  for (const [, name, la, lo] of AIRPORTS) { const d = v.angleTo(V(la, lo)); if (d < bd) { bd = d; best = name; } }
+  return best;
+}
+async function routeTitle() {
+  const f = mine && recList.find((x) => x.cs === mine);
+  let t = "후쿠오카 → 한국";
+  if (f) {
+    if (!fromOf[f.id]) {
+      try {
+        const d = await (await fetch(`/api/route?set=${RSET}&id=${f.id}`, { cache: "no-store" })).json();
+        const a = d.pts && d.pts[0];
+        if (a && a[3] < 3000) fromOf[f.id] = nearAirport(a[1], a[2]); // 이륙 직후의 점일 때만 출발지로 본다
+      } catch (e) {}
+    }
+    t = `${fromOf[f.id] || "출발지 확인 중"} → ${f.to || KO_CITY[f.plan] || f.plan || "도착지 확인 중"}`;
+  }
+  $("fukT").textContent = t;
+  $("fukBtn").textContent = "🛫 " + t.replace(" → ", "→");
+}
+
 async function loadRoutes() {
   const sub = $("fukSub"), ul = $("fukList");
   try {
@@ -548,7 +575,7 @@ async function loadRoutes() {
     if (r.status !== 200) { sub.textContent = "아직 기록된 비행이 없습니다. 자료 공급 PC가 켜져 있는 동안 후쿠오카에서 뜨는 한국행 비행기가 자동으로 기록됩니다."; return; }
     const d = await r.json();
     recList = d.flights || [];
-    $("fukT").textContent = `${d.from} → 한국`;
+    routeTitle();
     sub.textContent = recList.length ? `기록된 비행 ${recList.length}편 · 누르면 항적을 그립니다` : "아직 기록된 비행이 없습니다.";
     ul.replaceChildren();
     let day = "";
@@ -614,6 +641,11 @@ let mineSetAt = 0; // 내가 방금 바꿨으면 잠깐은 서버의 옛 값을 
 function setMine(cs, fromServer) {
   const v = normCs(cs).slice(0, 8);
   if (v === mine) { $("mineIn").value = mine; return; }
+  // 이미 정해 둔 편이 있으면 실수로 바뀌지 않게 한 번 묻는다(모든 기기에 함께 바뀌므로).
+  if (!fromServer && mine && !confirm(v ? `내 비행기를 ${mine}에서 ${v}(으)로 바꿀까요?\n다른 기기에서도 함께 바뀝니다.` : `내 비행기 ${mine} 표시를 지울까요?\n다른 기기에서도 함께 지워집니다.`)) {
+    $("mineIn").value = mine;
+    return;
+  }
   mine = v;
   if (!fromServer) {
     mineSetAt = Date.now();
@@ -623,7 +655,7 @@ function setMine(cs, fromServer) {
   $("mineIn").value = mine;
   rebuild();
   if (sel) select(sel, false);
-  if (!$("fuk").hidden) loadRoutes();
+  loadRoutes();
 }
 function showMine() {
   const b = $("mineBtn"), st = $("mineSt");
@@ -669,7 +701,7 @@ function stepFly(dt) {
 }
 
 // ───────────────────────── 이름표 ─────────────────────────
-const AIRPORTS = [["ICN", "인천", 37.46, 126.44], ["GMP", "김포", 37.56, 126.79, 1], ["CJU", "제주", 33.51, 126.49], ["PUS", "김해", 35.18, 128.94], ["TAE", "대구", 35.89, 128.66, 1], ["CJJ", "청주", 36.72, 127.5, 1], ["NRT", "도쿄 나리타", 35.77, 140.39], ["KIX", "오사카 간사이", 34.43, 135.24], ["FUK", "후쿠오카", 33.59, 130.45], ["PEK", "베이징", 40.08, 116.58], ["PVG", "상하이", 31.14, 121.81], ["HKG", "홍콩", 22.31, 113.91], ["TPE", "타이베이", 25.08, 121.23], ["SIN", "싱가포르", 1.36, 103.99], ["BKK", "방콕", 13.69, 100.75], ["DEL", "델리", 28.56, 77.1], ["DXB", "두바이", 25.25, 55.36], ["IST", "이스탄불", 41.26, 28.74], ["SVO", "모스크바", 55.97, 37.41], ["LHR", "런던", 51.47, -0.45], ["CDG", "파리", 49.01, 2.55], ["FRA", "프랑크푸르트", 50.03, 8.57], ["MAD", "마드리드", 40.49, -3.57], ["FCO", "로마", 41.8, 12.25], ["CAI", "카이로", 30.12, 31.41], ["JNB", "요하네스버그", -26.14, 28.25], ["JFK", "뉴욕", 40.64, -73.78], ["LAX", "로스앤젤레스", 33.94, -118.41], ["ORD", "시카고", 41.98, -87.9], ["ATL", "애틀랜타", 33.64, -84.43], ["DFW", "댈러스", 32.9, -97.04], ["SFO", "샌프란시스코", 37.62, -122.38], ["YVR", "밴쿠버", 49.19, -123.18], ["ANC", "앵커리지", 61.17, -150], ["HNL", "호놀룰루", 21.32, -157.92], ["MEX", "멕시코시티", 19.44, -99.07], ["GRU", "상파울루", -23.43, -46.47], ["SYD", "시드니", -33.95, 151.18]];
+const AIRPORTS = [["ICN", "인천", 37.46, 126.44], ["GMP", "김포", 37.56, 126.79, 1], ["CJU", "제주", 33.51, 126.49], ["PUS", "김해", 35.18, 128.94], ["TAE", "대구", 35.89, 128.66, 1], ["CJJ", "청주", 36.72, 127.5, 1], ["NRT", "도쿄 나리타", 35.77, 140.39], ["KIX", "오사카 간사이", 34.43, 135.24], ["FUK", "후쿠오카", 33.59, 130.45], ["CTS", "신치토세", 42.78, 141.69], ["HND", "도쿄 하네다", 35.55, 139.78, 1], ["NGO", "나고야", 34.86, 136.81, 1], ["OKA", "오키나와", 26.2, 127.65], ["KOJ", "가고시마", 31.8, 130.72, 1], ["KMJ", "구마모토", 32.84, 130.86, 1], ["HIJ", "히로시마", 34.44, 132.92, 1], ["SDJ", "센다이", 38.14, 140.92, 1], ["KKJ", "기타큐슈", 33.85, 131.03, 1], ["MWX", "무안", 34.99, 126.38, 1], ["YNY", "양양", 38.06, 128.67, 1], ["KWJ", "광주", 35.13, 126.81, 1], ["USN", "울산", 35.59, 129.35, 1], ["PEK", "베이징", 40.08, 116.58], ["PVG", "상하이", 31.14, 121.81], ["HKG", "홍콩", 22.31, 113.91], ["TPE", "타이베이", 25.08, 121.23], ["SIN", "싱가포르", 1.36, 103.99], ["BKK", "방콕", 13.69, 100.75], ["DEL", "델리", 28.56, 77.1], ["DXB", "두바이", 25.25, 55.36], ["IST", "이스탄불", 41.26, 28.74], ["SVO", "모스크바", 55.97, 37.41], ["LHR", "런던", 51.47, -0.45], ["CDG", "파리", 49.01, 2.55], ["FRA", "프랑크푸르트", 50.03, 8.57], ["MAD", "마드리드", 40.49, -3.57], ["FCO", "로마", 41.8, 12.25], ["CAI", "카이로", 30.12, 31.41], ["JNB", "요하네스버그", -26.14, 28.25], ["JFK", "뉴욕", 40.64, -73.78], ["LAX", "로스앤젤레스", 33.94, -118.41], ["ORD", "시카고", 41.98, -87.9], ["ATL", "애틀랜타", 33.64, -84.43], ["DFW", "댈러스", 32.9, -97.04], ["SFO", "샌프란시스코", 37.62, -122.38], ["YVR", "밴쿠버", 49.19, -123.18], ["ANC", "앵커리지", 61.17, -150], ["HNL", "호놀룰루", 21.32, -157.92], ["MEX", "멕시코시티", 19.44, -99.07], ["GRU", "상파울루", -23.43, -46.47], ["SYD", "시드니", -33.95, 151.18]];
 const labelBox = $("labels");
 const apEls = AIRPORTS.map(([code, name, lat, lon, small]) => {
   const el = document.createElement("div");
@@ -890,6 +922,7 @@ function frame(now) {
   if (v && VIEWS[v]) { const [la, lo, d] = VIEWS[v]; camera.position.copy(V(la, lo, d)); }
   else flyTo("asia", 3.2);
   if (qs.has("fuk") || qs.has("rt")) toggleRoutes(true);
+  else loadRoutes(); // 아래 버튼의 글도 내 비행기 노선으로 맞춘다
   const want = qs.get("sel");
   if (want) {
     const go = () => { const p = list.find((x) => (x.cs || "").startsWith(want.toUpperCase())); if (p) select(p, qs.get("fly") !== "0"); else setTimeout(go, 2000); };
