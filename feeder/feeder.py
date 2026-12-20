@@ -321,6 +321,12 @@ def record(ac, now, gap=False):
         f["n"], f["top"], f["end"] = len(p), max(f["top"], alt), int(tpos)
         if cs and not f["cs"]:
             f["cs"] = cs
+        if f["cs"] and f.get("kr") is None and not f.get("plan") and now - f.get("askAt", 0) > 60:
+            # 이륙 때 편명이 아직 안 잡혔던 편: 편명이 들어오면 노선을 찾는다.
+            f["askAt"] = now
+            r = route_of(f["cs"])
+            if r:
+                f["plan"], f["airline"], f["kr"] = r.get("dest"), r.get("airline"), r.get("kr")
         f["dirty"] = changed = True
     # 끝난 비행 가리기
     for hexid, f in list(rec["live"].items()):
