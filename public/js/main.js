@@ -436,6 +436,13 @@ function fillCard() {
   const lat = Math.asin(clamp(CUR[o + 1] / r, -1, 1)) / RAD, lon = Math.atan2(-CUR[o + 2], CUR[o]) / RAD;
   $("iPos").textContent = `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"} ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? "E" : "W"}`;
   const ago = Math.max(0, simNow() - p.tpos);
+  const e = eta(p);
+  $("iEta").hidden = !e;
+  if (e) {
+    $("etaT").textContent = e.secs < 90 ? "곧 도착합니다" : `도착까지 약 ${dur(e.secs)}`;
+    $("etaS").textContent = `${hm(Date.now() / 1000 + e.secs)}쯤 ${e.to} 도착 · 남은 거리 ${num(e.km)} km`;
+    $("etaBar").style.width = $("etaDot").style.left = (e.prog * 100).toFixed(1) + "%";
+  }
   $("iSeen").textContent = `${ago < 90 ? Math.round(ago) + "초" : Math.round(ago / 60) + "분"} 전에 받은 위치에서 계산 · ${p.src || ""}`;
 }
 
@@ -506,6 +513,31 @@ function drawTrack(path) {
 const adsbdb = async (path) => {
   try { const r = await fetch("https://api.adsbdb.com/v0/" + path); return r.ok ? (await r.json()).response || {} : {}; } catch (e) { return {}; }
 };
+// 편명 → 노선. 한 번 찾은 것은 기억해 두고, 남은 시간 계산에도 쓴다.
+const routeP = new Map(), routeOf = new Map();
+function routeFor(cs) {
+  if (!routeP.has(cs)) routeP.set(cs, adsbdb("callsign/" + encodeURIComponent(cs)).then(({ flightroute: f }) => {
+    const ok = f && f.origin && f.destination ? f : null;
+    routeOf.set(cs, ok);
+    return ok;
+  }));
+  return routeP.get(cs);
+}
+// 도착까지 남은 거리·시간. 지금 위치에서 도착 공항까지 대권 거리를 지금 속력으로 나누고, 내려와 활주로에 닿기까지의 여유(최대 8분)를 더한다.
+// 노선표는 "평소 노선"이라 지금 구간과 다를 수 있다. 비행기가 출발지–도착지 사이에서 크게 벗어나 있으면 계산하지 않는다.
+const _ea = new THREE.Vector3(), _eb = new THREE.Vector3(), _ec = new THREE.Vector3();
+function eta(p) {
+  const f = p && p.cs && routeOf.get(p.cs);
+  if (!f) return null;
+  const alt = NOWALT[p.i] ?? p.alt, o = p.i * 3;
+  if (alt < 150 && p.gs < 40) return null; // 땅 위
+  const P = _ec.set(CUR[o], CUR[o + 1], CUR[o + 2]).normalize();
+  const A = V(f.origin.latitude, f.origin.longitude, 1, _ea), B = V(f.destination.latitude, f.destination.longitude, 1, _eb);
+  const ab = A.angleTo(B) * 6371, ap = A.angleTo(P) * 6371, km = P.angleTo(B) * 6371;
+  if (ab < 30 || ap + km > ab * 1.35 + 300) return null;
+  const secs = (km * 1000) / Math.max(p.gs, 120) + 480 * clamp(km / 150, 0, 1);
+  return { km, secs, prog: clamp(ap / Math.max(ap + km, 1), 0, 1), to: (AIRPORTS.find((x) => x[0] === f.destination.iata_code) || [])[1] || KO_CITY[f.destination.municipality] || f.destination.municipality || f.destination.iata_code };
+}
 async function loadInfo(p, seq) {
   adsbdb("aircraft/" + p.hex).then(({ aircraft: a }) => {
     if (!a || seq !== selSeq) return;
@@ -515,8 +547,8 @@ async function loadInfo(p, seq) {
     fillCard();
   });
   if (!p.cs) return;
-  const { flightroute: f } = await adsbdb("callsign/" + encodeURIComponent(p.cs));
-  if (!f || !f.origin || !f.destination || seq !== selSeq) return;
+  const f = await routeFor(p.cs);
+  if (!f || seq !== selSeq) return;
   if (f.airline && f.airline.name) $("iAir").textContent = f.airline.name;
   const o = f.origin, d = f.destination;
   const mk = (t, c) => { const e = document.createElement(t); e.textContent = c; return e; };
@@ -637,6 +669,7 @@ const mineLabel = document.createElement("div");
 mineLabel.className = "mineL";
 $("labels").append(mineLabel);
 
+let mineEta = "";
 let mineSetAt = 0; // 내가 방금 바꿨으면 잠깐은 서버의 옛 값을 따르지 않는다
 function setMine(cs, fromServer) {
   const v = normCs(cs).slice(0, 8);
@@ -662,7 +695,10 @@ function showMine() {
   b.hidden = !mine;
   if (!mine) { st.textContent = "편명을 적어 두면 그 비행기가 금빛으로 크게 표시됩니다. 다른 기기에서도 같이 보입니다."; return; }
   const up = mineI >= 0, rec = recList.find((f) => f.cs === mine);
-  b.textContent = up ? `★ 내 비행기 ${mine} 비행 중` : `★ 내 비행기 ${mine}`;
+  if (up) routeFor(mine);
+  const e = up && eta(list[mineI]);
+  mineEta = e ? (e.secs < 90 ? "곧 도착" : `도착까지 ${dur(e.secs)}`) : "";
+  b.textContent = up ? `★ 내 비행기 ${mine} · ${mineEta || "비행 중"}` : `★ 내 비행기 ${mine}`;
   b.classList.toggle("on", up);
   st.textContent = up ? `${mine}편이 지금 날고 있습니다.` : rec && !rec.live ? `${mine}편은 ${hm(rec.end)}에 도착했습니다. 아래 목록에서 항적을 볼 수 있습니다.` : `${mine}편은 아직 뜨지 않았습니다. 뜨면 자동으로 표시됩니다.`;
 }
@@ -855,7 +891,7 @@ function sunNow() {
   V(decl, -(hrs - 12) * 15, 1, sun);
 }
 
-let last = performance.now(), cardAt = 0, sunAt = -1e9;
+let last = performance.now(), cardAt = 0, mineAt = 0, sunAt = -1e9;
 const _m = new THREE.Matrix4();
 function frame(now) {
   requestAnimationFrame(frame);
@@ -891,12 +927,13 @@ function frame(now) {
     }
     if (now - cardAt > 500) { cardAt = now; fillCard(); }
   }
+  if (mineI >= 0 && now - mineAt > 5000) { mineAt = now; showMine(); }
   if (mineI >= 0) {
     const q = mineI * 16, m = planeMesh.instanceMatrix.array, pulse = 1 + 0.18 * Math.sin(now / 320);
     _m.fromArray(m, q).scale(_v.set(pulse, pulse, pulse));
     mineRing.matrix.copy(_m);
     mineRing.visible = m[q + 14] < 5;
-    mineLabel.textContent = "★ 내 비행기 " + mine;
+    mineLabel.textContent = "★ 내 비행기 " + mine + (mineEta ? " · " + mineEta : "");
     if (!place(mineLabel, _p.set(m[q + 12], m[q + 13], m[q + 14]), 16, -22)) mineLabel.style.display = "none";
   } else { mineRing.visible = false; mineLabel.style.display = "none"; }
   labels(now);
