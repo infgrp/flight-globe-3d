@@ -121,7 +121,7 @@ export default {
         if (!env.FEED_TOKEN || req.headers.get("x-feed-token") !== env.FEED_TOKEN) return json({ error: "forbidden" }, 403);
         if (req.method === "GET" && p === "/api/feed") {
           const s = await env.BUCKET.get("seen");
-          return json({ now: Date.now(), seen: s ? Number(await s.text()) : 0, tracks: await readWant(env) });
+          return json({ now: Date.now(), seen: s ? Number(await s.text()) : 0, tracks: await readWant(env), mine: await getMine(env) });
         }
         if (req.method === "PUT") {
           const name = p.slice("/api/feed/".length);

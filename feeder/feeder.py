@@ -167,7 +167,7 @@ def world_wait(left):
     return 900
 
 
-state = {"active": False}
+state = {"active": False, "mine": ""}
 
 
 def world_loop():
@@ -256,7 +256,7 @@ def backfill(f):
     # 이번 비행의 항적이 맞는지: 출발 공항 쪽에서 시작해야 한다(수신이 늦게 잡혀 조금 떨어진 곳부터일 수 있다).
     if not path:
         return None
-    if km(path[0][1], path[0][2], ORIGIN[1], ORIGIN[2]) > 150:
+    if not f.get("mine") and km(path[0][1], path[0][2], ORIGIN[1], ORIGIN[2]) > 150:
         return False
     have = [p[0] for p in f["pts"]]
     add = [[int(t), lat, lon, int(alt), None] for t, lat, lon, alt in path if all(abs(t - h) > 20 for h in have)]
@@ -300,7 +300,12 @@ def record(ac, now, gap=False):
         f = rec["live"].get(hexid)
         if not f:
             far = km(lat, lon, ORIGIN[1], ORIGIN[2])
-            if alt < 2000 and vr > 1.5 and gs > 50 and far < 14:
+            if cs and cs == state["mine"]:
+                # 내 비행기는 어디서 떴든 기록한다.
+                if not any(x["cs"] == cs and now - x["end"] < 3 * 3600 for x in rec["done"]):
+                    f = start(a, True)
+                    f["kr"], f["mine"] = True, True
+            elif alt < 2000 and vr > 1.5 and gs > 50 and far < 14:
                 f = start(a, False)  # 공항 가까이에서 낮게 올라가는 중 = 방금 떴다
             elif cs and far < 450 and (cs in routes or asked < 3):
                 # 이륙 장면을 놓친 경우(인터넷이 끊겼거나 PC 가 늦게 켜졌을 때): 편명의 노선으로 알아챈다.
@@ -394,6 +399,22 @@ def push_flight(f):
         log("기록 올리기 실패:", e)
 
 
+def fetch_mine(cs):
+    """'내 비행기'는 어디에 있든(한반도 주변 밖이어도) 편명으로 찾아 온다."""
+    raw, _ = http("https://opendata.adsb.fi/api/v2/callsign/" + urllib.parse.quote(cs), timeout=15)
+    d = json.loads(raw)
+    now = (d.get("now") or time.time() * 1000) / 1000.0
+    out = []
+    for a in d.get("ac") or []:
+        alt = a.get("alt_baro")
+        if a.get("lat") is None or a.get("lon") is None or not isinstance(alt, (int, float)):
+            continue
+        out.append([a["hex"].lower().lstrip("~"), (a.get("flight") or "").strip(), r(a["lat"], 4), r(a["lon"], 4),
+                    int(alt * 0.3048), r((a.get("gs") or 0) * 0.514444, 1), r(a.get("track") or 0, 1),
+                    r((a.get("baro_rate") or 0) * 0.00508, 1), r(now - (a.get("seen_pos") or 0), 1), None, a.get("r"), a.get("t")])
+    return out
+
+
 def near_loop():
     """한반도 주변 자료. 보는 사람이 있으면 10초마다, 없으면 기록용으로 15초마다 두 곳만."""
     last_ok = 0
@@ -402,6 +423,13 @@ def near_loop():
         active = state["active"]
         try:
             data = fetch_near(NEAR if active else NEAR[:2])
+            mine = state["mine"]
+            if mine and not any(a[1] == mine for a in data["ac"]):
+                try:
+                    time.sleep(1.1)
+                    data["ac"] += fetch_mine(mine)
+                except Exception as e:
+                    log("내 비행기 찾기 실패:", e)
             gap = last_ok and t - last_ok > 60
             if gap:
                 log("인터넷이 %d초 동안 끊겼다가 돌아왔습니다" % (t - last_ok))
@@ -428,6 +456,7 @@ def main():
             time.sleep(10)
             continue
         state["active"] = f["now"] - f["seen"] < 75000
+        state["mine"] = f.get("mine") or ""
         if state["active"] != was:
             was = state["active"]
             log("보는 사람 있음 — 자료를 받습니다" if was else "보는 사람 없음 — 쉬는 중")
