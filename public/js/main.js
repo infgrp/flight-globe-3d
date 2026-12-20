@@ -411,6 +411,7 @@ function select(p, fly) {
   $("iAir").textContent = "";
   $("iRoute").hidden = true;
   $("iTrack").textContent = "";
+  drawChart($("iChart"), null);
   fillCard();
   if (fly) {
     const o = p.i * 3;
@@ -498,8 +499,61 @@ function makeLine(path) {
   return [line, pos];
 }
 
+// 고도·속력 변화 그래프. 축 눈금이 다른 두 양이라 한 그림에 겹치지 않고 위아래 두 칸으로 나눠 그린다.
+// 속력은 받은 자료에 없어서 이웃한 두 위치 사이의 거리 ÷ 시간으로 계산한다.
+function drawChart(box, pts) {
+  const P = (pts || []).filter((p) => p[1] != null && p[2] != null);
+  if (P.length < 3 || P[P.length - 1][0] - P[0][0] < 120) { box.hidden = true; box.replaceChildren(); return; }
+  box.hidden = false;
+  const n = P.length, T0 = P[0][0], span = P[n - 1][0] - T0;
+  const alt = P.map((p) => Math.max(0, p[3] || 0)), kmh = [];
+  // 5분 넘게 자료가 빈 곳은 선을 잇지 않는다(그 사이의 값은 모르므로).
+  const seg = [0];
+  for (let i = 1; i < n; i++) seg.push(seg[i - 1] + (P[i][0] - P[i - 1][0] > 300 ? 1 : 0));
+  for (let i = 0; i < n; i++) {
+    const a = P[i > 0 && seg[i - 1] === seg[i] ? i - 1 : i], b = P[i < n - 1 && seg[i + 1] === seg[i] ? i + 1 : i], dt = b[0] - a[0];
+    kmh.push(dt < 5 ? (kmh[i - 1] ?? 0) : Math.min(1300, (V(a[1], a[2]).angleTo(V(b[1], b[2])) * 6371 / dt) * 3600));
+  }
+  const W = Math.max(200, box.clientWidth || 240), H = 128, L = 2, R = W - 2;
+  const X = (t) => L + ((t - T0) / span) * (R - L);
+  const plots = [{ y: 15, h: 36, v: alt, c: "#7cc4ff", name: "고도", unit: "m" }, { y: 73, h: 36, v: kmh, c: "#ffcf5a", name: "속력", unit: "km/h" }];
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="이륙부터 지금까지의 고도와 속력 변화">`;
+  for (const q of plots) {
+    q.max = Math.max(...q.v, 1);
+    q.Y = (v) => q.y + q.h - (v / q.max) * q.h;
+    const runs = [];
+    q.v.forEach((v, i) => { if (!i || seg[i] !== seg[i - 1]) runs.push([]); runs[runs.length - 1].push(`${X(P[i][0]).toFixed(1)},${q.Y(v).toFixed(1)}`); });
+    s += `<text x="${L}" y="${q.y - 5}" class="cn">${q.name}</text><text x="${R}" y="${q.y - 5}" class="cm" text-anchor="end">최고 ${num(q.max)} ${q.unit}</text>`
+      + `<line x1="${L}" x2="${R}" y1="${q.y}" y2="${q.y}" class="cg"/><line x1="${L}" x2="${R}" y1="${q.y + q.h}" y2="${q.y + q.h}" class="cb"/>`
+      + runs.map((r) => `<polygon points="${r[0].split(",")[0]},${q.y + q.h} ${r.join(" ")} ${r[r.length - 1].split(",")[0]},${q.y + q.h}" fill="${q.c}" opacity=".13"/><polyline points="${r.join(" ")}" fill="none" stroke="${q.c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`).join("");
+  }
+  s += `<text x="${L}" y="${H - 3}" class="cm">${hm(T0)}</text><text x="${R}" y="${H - 3}" class="cm" text-anchor="end">${hm(T0 + span)}</text>`
+    + `<g class="cx" visibility="hidden"><line y1="10" y2="${H - 15}" class="cc"/>${plots.map((q) => `<circle r="4" fill="${q.c}" stroke="#0b1430" stroke-width="2"/>`).join("")}</g></svg>`;
+  const read = document.createElement("p");
+  read.className = "cr";
+  const idle = "그래프를 짚으면 그때의 값이 나옵니다 · 속력은 위치 간격으로 계산";
+  read.textContent = idle;
+  box.innerHTML = s;
+  box.append(read);
+  const svg = box.firstChild, cx = svg.querySelector(".cx"), cl = cx.querySelector("line"), dots = cx.querySelectorAll("circle");
+  const at = (e) => {
+    const r = svg.getBoundingClientRect(), t = T0 + clamp((e.clientX - r.left) / r.width * W - L, 0, R - L) / (R - L) * span;
+    let i = 0;
+    for (let j = 1; j < n; j++) if (Math.abs(P[j][0] - t) < Math.abs(P[i][0] - t)) i = j;
+    const x = X(P[i][0]);
+    cl.setAttribute("x1", x); cl.setAttribute("x2", x);
+    plots.forEach((q, k) => { dots[k].setAttribute("cx", x); dots[k].setAttribute("cy", q.Y(q.v[i])); });
+    cx.setAttribute("visibility", "visible");
+    read.textContent = `${hm(P[i][0])} · 고도 ${num(alt[i])} m · 속력 ${num(kmh[i])} km/h`;
+  };
+  svg.addEventListener("pointermove", at);
+  svg.addEventListener("pointerdown", at);
+  svg.addEventListener("pointerleave", (e) => { if (e.pointerType !== "mouse") return; cx.setAttribute("visibility", "hidden"); read.textContent = idle; });
+}
+
 function drawTrack(path) {
   if (trackLine) { scene.remove(trackLine); trackLine.geometry.dispose(); trackLine = null; }
+  drawChart($("iChart"), path);
   if (!path || path.length < 2) { $("iTrack").textContent = "받은 항적이 없습니다"; return; }
   let pos;
   [trackLine, pos] = makeLine(path);
@@ -648,7 +702,10 @@ async function openRoute(f, fly) {
   dl.append(row("출발", `${md(a[0])} ${hm(a[0])}`), row(d.live ? "상태" : "도착", d.live ? "비행 중" : `${hm(z[0])} · ${d.to || "범위 밖"}`),
     row("비행 시간", dur(secs)), row("날아간 거리", `${num(d.km)} km`), row("가장 높이", `${num(d.top)} m`), row("평균 속력", `${num(d.km / Math.max(secs, 1) * 3600)} km/h`),
     row("기종", d.type || "-"), row("등록부호", d.reg || "-"));
-  $("fukSum").replaceChildren(mk("b", `${d.cs || d.hex.toUpperCase()}${d.airline ? " · " + d.airline : ""}`), dl);
+  const ch = document.createElement("div");
+  ch.className = "chart";
+  $("fukSum").replaceChildren(mk("b", `${d.cs || d.hex.toUpperCase()}${d.airline ? " · " + d.airline : ""}`), dl, ch);
+  drawChart(ch, d.pts);
   document.querySelectorAll("#fukList li").forEach((li) => li.classList.toggle("on", li.dataset.id === f.id));
   if (fly) {
     const mid = V(a[1], a[2]).add(V(z[1], z[2])).normalize();
