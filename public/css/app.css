@@ -115,8 +115,10 @@ dd { margin: 1px 0 0; font-size: 14px; font-weight: 600; font-variant-numeric: t
   text-shadow: 0 0 4px #000, 0 0 2px #000, 0 1px 2px #000; }
 #labels .ap { color: #ffe9a8; font-weight: 500; }
 #labels .ap::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #ffe9a8; margin-right: 4px; vertical-align: middle; box-shadow: 0 0 6px #ffcf5a; }
-#labels .isle { color: #bfffd8; font-weight: 700; }
-#labels .isle::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #7dffb2; margin-right: 4px; vertical-align: middle; box-shadow: 0 0 7px #3dff8f; }
+#labels .isle i { position: absolute; left: -3px; top: -3px; width: 6px; height: 6px; border-radius: 50%; background: #7dffb2; box-shadow: 0 0 7px #3dff8f; }
+#labels .isle span { position: absolute; left: 0; top: 0; transform: translate(6px, -50%); color: #bfffd8; font-weight: 700; white-space: nowrap; }
+#labels .isle.left span { transform: translate(calc(-100% - 6px), -50%); }
+#labels .isle.up span { transform: translate(-50%, calc(-100% - 5px)); }
 #labels .sea span { display: inline-block; transform: translate(-50%, -50%); color: rgba(185, 225, 255, .88); font-size: 17px; font-weight: 700; letter-spacing: .5em; text-shadow: 0 0 8px #001a33, 0 0 3px #000; }
 
 #how { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgba(2, 4, 12, .55); padding: 14px; }

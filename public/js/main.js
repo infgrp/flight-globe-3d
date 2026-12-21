@@ -802,12 +802,21 @@ const apEls = AIRPORTS.map(([code, name, lat, lon, small]) => {
   labelBox.append(el);
   return { el, v: V(lat, lon, 1.002), small };
 });
-// 우리 땅 이름: 섬(점 표시)과 바다 이름(가운데 맞춤). [이름, 위도, 경도, 종류, 이 거리 안에서만 보임]
-const GEO = [["울릉도", 37.5, 130.87, "isle", 2.3], ["독도", 37.24, 131.87, "isle", 2.3], ["동해", 39.6, 133.9, "sea", 3.2]];
-const geoEls = GEO.map(([name, lat, lon, kind, max]) => {
+// 섬(점 표시)과 바다 이름(가운데 맞춤). [이름, 위도, 경도, 종류, 이 거리 안에서만 보임, 글자 쪽("L" = 점 왼쪽, "U" = 점 위)]
+// 큰 섬은 멀리서도(2.3), 작은 섬은 한국 쪽으로 가까이 들어갔을 때만(1.45) 보인다. 점은 섬 자리에 그대로, 글자만 옆에.
+const GEO = [
+  ["울릉도", 37.5, 130.87, "isle", 2.3], ["독도", 37.24, 131.87, "isle", 2.3],
+  ["제주도", 33.36, 126.55, "isle", 2.3, "L"], ["거제도", 34.88, 128.62, "isle", 1.6], ["대마도", 34.42, 129.32, "isle", 2.3],
+  ["강화도", 37.7, 126.45, "isle", 1.45, "U"], ["백령도", 37.96, 124.68, "isle", 1.45], ["연평도", 37.67, 125.7, "isle", 1.45],
+  ["흑산도", 34.68, 125.42, "isle", 1.45], ["진도", 34.47, 126.26, "isle", 1.45, "L"], ["완도", 34.31, 126.75, "isle", 1.45],
+  ["남해도", 34.8, 127.9, "isle", 1.45], ["추자도", 33.95, 126.3, "isle", 1.45], ["마라도", 33.12, 126.27, "isle", 1.45],
+  ["동해", 39.6, 133.9, "sea", 3.2],
+];
+const geoEls = GEO.map(([name, lat, lon, kind, max, side]) => {
   const el = document.createElement("div");
-  el.className = kind;
-  if (kind === "sea") { const t = document.createElement("span"); t.textContent = name; el.append(t); } else el.textContent = name;
+  el.className = kind + (side === "L" ? " left" : side === "U" ? " up" : "");
+  if (kind === "isle") el.append(document.createElement("i"));
+  const t = document.createElement("span"); t.textContent = name; el.append(t);
   labelBox.append(el);
   return { el, v: V(lat, lon, 1.002), max };
 });
@@ -833,7 +842,7 @@ function labels(now) {
   }
   for (const g of geoEls) {
     if (!on || dist > g.max) g.el.style.display = "none";
-    else place(g.el, g.v, g.el.className === "sea" ? 0 : 6, g.el.className === "sea" ? 0 : -7);
+    else place(g.el, g.v, 0, 0);
   }
   const show = on && dist < 1.75;
   if (show && now - labelPick > 500) {
