@@ -802,6 +802,15 @@ const apEls = AIRPORTS.map(([code, name, lat, lon, small]) => {
   labelBox.append(el);
   return { el, v: V(lat, lon, 1.002), small };
 });
+// 우리 땅 이름: 섬(점 표시)과 바다 이름(가운데 맞춤). [이름, 위도, 경도, 종류, 이 거리 안에서만 보임]
+const GEO = [["울릉도", 37.5, 130.87, "isle", 2.3], ["독도", 37.24, 131.87, "isle", 2.3], ["동해", 39.6, 133.9, "sea", 3.2]];
+const geoEls = GEO.map(([name, lat, lon, kind, max]) => {
+  const el = document.createElement("div");
+  el.className = kind;
+  if (kind === "sea") { const t = document.createElement("span"); t.textContent = name; el.append(t); } else el.textContent = name;
+  labelBox.append(el);
+  return { el, v: V(lat, lon, 1.002), max };
+});
 const csEls = Array.from({ length: 36 }, () => { const el = document.createElement("div"); labelBox.append(el); return { el, p: null }; });
 let labelPick = 0;
 
@@ -821,6 +830,10 @@ function labels(now) {
   for (const a of apEls) {
     if (!on || dist > (a.small ? 1.45 : 2.3)) a.el.style.display = "none";
     else place(a.el, a.v, 6, -7);
+  }
+  for (const g of geoEls) {
+    if (!on || dist > g.max) g.el.style.display = "none";
+    else place(g.el, g.v, g.el.className === "sea" ? 0 : 6, g.el.className === "sea" ? 0 : -7);
   }
   const show = on && dist < 1.75;
   if (show && now - labelPick > 500) {
